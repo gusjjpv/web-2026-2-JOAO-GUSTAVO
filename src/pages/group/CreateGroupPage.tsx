@@ -141,7 +141,7 @@ export function CreateGroupPage({ navigate }: CreateGroupPageProps) {
         {
           name: form.nome.trim(),
           location: form.location.trim(),
-          dayOfWeek: form.dayOfWeek,
+          dayOfWeek: form.dayOfWeek || 'Sem dia fixo',
           description: fullDescription,
         },
         coverFile,

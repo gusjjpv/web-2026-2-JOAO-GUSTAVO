@@ -209,7 +209,7 @@ export function GroupsPage({ navigate, focusJoin = false }: GroupsPageProps) {
               {groups.map((group) => {
                 const isAdmin = group.role === 'ADMIN';
                 const subtitle = [
-                  group.dayOfWeek,
+                  group.dayOfWeek?.trim() || 'Sem dia fixo',
                   group.location,
                   group.inviteCode ? `Código: ${group.inviteCode}` : '',
                 ]

@@ -339,7 +339,7 @@ function GroupCard({ group, onClick }: { group: GroupSummary; onClick?: () => vo
   const iconBg = isAdmin ? '#1A3A5C' : '#2D4A2D';
   const subtitle = [
     isAdmin ? 'Admin' : 'Membro',
-    group.dayOfWeek,
+    group.dayOfWeek?.trim() || 'Sem dia fixo',
     group.location,
   ]
     .filter(Boolean)

@@ -122,8 +122,8 @@ export function GroupDetailPage({ navigate, groupData }: GroupDetailPageProps) {
   };
 
   const displayName = metadata?.name ?? groupData?.nome ?? 'Meu Grupo';
-  const displayLocation = metadata?.location ?? groupData?.location ?? '';
-  const displayDay = metadata?.dayOfWeek ?? groupData?.dayOfWeek ?? '';
+  const displayLocation = (metadata?.location ?? groupData?.location ?? '').trim();
+  const displayDay = (metadata?.dayOfWeek ?? groupData?.dayOfWeek ?? '').trim() || 'Sem dia fixo';
   const inviteCode = metadata?.inviteCode ?? groupData?.inviteCode ?? '';
   const coverImage = metadata?.coverUrl ?? groupData?.fotoCapa ?? null;
   const { modalidades, cleanDescription } = parseDescriptionAndModalidades(
@@ -161,10 +161,10 @@ export function GroupDetailPage({ navigate, groupData }: GroupDetailPageProps) {
       className="min-h-screen w-full flex flex-col"
       style={{ backgroundColor: '#102A43' }}
     >
-      <TopBar />
+      <TopBar onBack={() => navigate('grupos')} />
 
       <main className="flex-1 flex flex-col pb-[55px] overflow-y-auto">
-        {/* ── Capa + Botão Voltar p/ Meus Grupos ─────────────────── */}
+        {/* ── Capa ──────────────────────────────────────────────── */}
         <div className="relative">
           <div
             className="w-full"
@@ -182,18 +182,6 @@ export function GroupDetailPage({ navigate, groupData }: GroupDetailPageProps) {
             />
           </div>
 
-          <button
-            type="button"
-            onClick={() => navigate('grupos')}
-            className="absolute top-3 left-4 flex items-center gap-1.5 px-3 py-1.5 rounded-full text-[12px] font-medium text-[#CEE5FF] hover:text-white transition-colors"
-            style={{ backgroundColor: 'rgba(0, 15, 30, 0.75)', border: '1px solid #40493D' }}
-          >
-            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round">
-              <polyline points="15 18 9 12 15 6" />
-            </svg>
-            Meus Grupos
-          </button>
-
           {/* Ícone fallback quando sem capa */}
           {!coverImage && (
             <div
@@ -210,39 +198,20 @@ export function GroupDetailPage({ navigate, groupData }: GroupDetailPageProps) {
           )}
         </div>
 
-        {/* ── Info + Código de Convite + Ações ────────────────────── */}
+        {/* ── Info + Ações ──────────────────────────────────────── */}
         <div
           className="px-5 pt-4 pb-5 flex flex-col gap-3"
           style={{ backgroundColor: '#000F1E', borderBottom: '1px solid #40493D' }}
         >
-          <div className="flex items-start justify-between gap-3">
-            <div className="min-w-0">
-              <h1 className="text-white font-bold text-[22px] leading-tight truncate">
-                {displayName}
-              </h1>
-              {(displayDay || displayLocation) && (
-                <p className="text-[#9FB7D6] text-[12px] mt-1">
-                  {[displayDay, displayLocation].filter(Boolean).join(' • ')}
-                </p>
-              )}
-              {cleanDescription && (
-                <p className="text-[#6C7278] text-[12px] mt-0.5">{cleanDescription}</p>
-              )}
-            </div>
-
-            {inviteCode && (
-              <button
-                type="button"
-                onClick={() => setInviteModalOpen(true)}
-                className="flex-shrink-0 flex flex-col items-end px-3 py-1.5 rounded-[8px] border transition-opacity hover:opacity-90"
-                style={{ backgroundColor: '#102A43', borderColor: '#40493D' }}
-                title="Código de convite do grupo"
-              >
-                <span className="text-[#6C7278] text-[10px] uppercase tracking-wider">Convite</span>
-                <span className="text-[#C6FF00] font-mono font-bold text-[13px] tracking-widest">
-                  {inviteCode}
-                </span>
-              </button>
+          <div className="min-w-0">
+            <h1 className="text-white font-bold text-[22px] leading-tight truncate">
+              {displayName}
+            </h1>
+            <p className="text-[#9FB7D6] text-[12px] mt-1">
+              {[displayDay, displayLocation].filter(Boolean).join(' • ')}
+            </p>
+            {cleanDescription && (
+              <p className="text-[#6C7278] text-[12px] mt-0.5">{cleanDescription}</p>
             )}
           </div>
 
