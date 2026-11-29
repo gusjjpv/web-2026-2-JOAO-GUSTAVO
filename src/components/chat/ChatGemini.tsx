@@ -13,7 +13,6 @@ function resolveWsUrl(): string | null {
   const withProtocol = /^wss?:\/\//i.test(raw) ? raw : `wss://${raw}`;
   return withProtocol.replace(/\/+$/, '');
 }
-
 /** Tempo máximo esperando a resposta do agente antes de avisar o usuário. */
 const TIMEOUT_RESPOSTA_MS = 60000;
 
