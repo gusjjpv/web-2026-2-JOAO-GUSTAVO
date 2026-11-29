@@ -162,7 +162,7 @@ export function SorteioPage({ navigate, regras }: SorteioPageProps) {
 
   const handleNavChange = (tab: NavTab) => {
     if (tab === 'home') navigate('home');
-    if (tab === 'groups') navigate('detalhe-grupo');
+    if (tab === 'groups') navigate('grupos');
     if (tab === 'profile') navigate('perfil');
   };
 

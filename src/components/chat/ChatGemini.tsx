@@ -2,10 +2,36 @@ import { useState, useEffect, useRef } from 'react';
 import { fetchAuthSession } from 'aws-amplify/auth';
 
 type Status = 'conectando' | 'conectado' | 'desconectado' | 'erro';
+type ChatMsg = { autor: string; texto: string };
 
-const WS_URL = 'wss://api.joaogustavo.feliz.web.ufersa.dev.br';
-/** Tempo máximo esperando a resposta da Lambda/Gemini antes de avisar o usuário. */
-const TIMEOUT_RESPOSTA_MS = 30000;
+let cachedSessionId: string | null = null;
+let cachedMessages: ChatMsg[] = [];
+
+function resolveWsUrl(): string | null {
+  const raw = (import.meta.env.VITE_CHAT_WS_URL as string | undefined)?.trim();
+  if (!raw) return null;
+  const withProtocol = /^wss?:\/\//i.test(raw) ? raw : `wss://${raw}`;
+  return withProtocol.replace(/\/+$/, '');
+}
+
+/** Tempo máximo esperando a resposta do agente antes de avisar o usuário. */
+const TIMEOUT_RESPOSTA_MS = 60000;
+
+/**
+ * Extrai um sessionId determinístico e fixo por usuário autenticado no Cognito.
+ * Prioriza `sub` (mesmo userId usado no DynamoDB e compatível com agentes AWS),
+ * com fallback para `email`.
+ */
+function extrairSessionId(
+  tokens: Awaited<ReturnType<typeof fetchAuthSession>>['tokens'],
+): string | null {
+  const idPayload = tokens?.idToken?.payload;
+  const accessPayload = tokens?.accessToken?.payload;
+  if (typeof idPayload?.sub === 'string' && idPayload.sub) return idPayload.sub;
+  if (typeof accessPayload?.sub === 'string' && accessPayload.sub) return accessPayload.sub;
+  if (typeof idPayload?.email === 'string' && idPayload.email) return idPayload.email;
+  return null;
+}
 
 const STATUS_LABEL: Record<Status, string> = {
   conectando: 'Conectando...',
@@ -22,11 +48,20 @@ export default function ChatGemini() {
   const [aberto, setAberto] = useState(false);
   const [status, setStatus] = useState<Status>('desconectado');
   const [aguardando, setAguardando] = useState(false);
-  const [mensagens, setMensagens] = useState<{ autor: string; texto: string }[]>([]);
+  const [mensagens, setMensagens] = useState<ChatMsg[]>(() => cachedMessages);
   const [input, setInput] = useState('');
   const ws = useRef<WebSocket | null>(null);
+  const sessionIdRef = useRef<string | null>(null);
   const listaRef = useRef<HTMLDivElement>(null);
   const timeoutRef = useRef<number | null>(null);
+
+  const adicionarMensagem = (nova: ChatMsg) => {
+    setMensagens(prev => {
+      const proximo = [...prev, nova];
+      cachedMessages = proximo;
+      return proximo;
+    });
+  };
 
   const limparTimeout = () => {
     if (timeoutRef.current) window.clearTimeout(timeoutRef.current);
@@ -38,13 +73,31 @@ export default function ChatGemini() {
     let cancelado = false;
 
     async function conectarWebSocket() {
+      const wsUrl = resolveWsUrl();
+      if (!wsUrl) {
+        console.error('VITE_CHAT_WS_URL não configurada no .env.local.');
+        setStatus('erro');
+        return;
+      }
+
       setStatus('conectando');
       try {
         const { tokens } = await fetchAuthSession();
         const token = tokens?.accessToken?.toString();
+        const resolvedSessionId = extrairSessionId(tokens);
+        if (!token || !resolvedSessionId) {
+          throw new Error('Sessão Cognito sem token ou identificador de usuário.');
+        }
         if (cancelado) return;
 
-        const socket = new WebSocket(`${WS_URL}?token=${token}`);
+        if (cachedSessionId !== null && cachedSessionId !== resolvedSessionId) {
+          cachedMessages = [];
+          setMensagens([]);
+        }
+        cachedSessionId = resolvedSessionId;
+        sessionIdRef.current = resolvedSessionId;
+
+        const socket = new WebSocket(`${wsUrl}?token=${token}`);
         ws.current = socket;
 
         socket.onopen = () => {
@@ -58,12 +111,12 @@ export default function ChatGemini() {
           let texto: string;
           try {
             const resposta = JSON.parse(event.data);
-            // A Lambda atual envia { resposta }, versões antigas enviavam { reply }
+            // A Lambda atual envia { reply } ou { resposta }
             texto = resposta.resposta ?? resposta.reply ?? resposta.message ?? event.data;
           } catch {
             texto = event.data;
           }
-          setMensagens(prev => [...prev, { autor: 'Gemini', texto }]);
+          adicionarMensagem({ autor: 'Gemini', texto });
         };
 
         socket.onerror = (error) => {
@@ -98,10 +151,21 @@ export default function ChatGemini() {
 
   const enviarMensagem = () => {
     const texto = input.trim();
-    if (ws.current && ws.current.readyState === WebSocket.OPEN && texto !== '' && !aguardando) {
-      const payload = JSON.stringify({ action: '$default', message: texto });
+    const sessionId = sessionIdRef.current;
+    if (
+      ws.current &&
+      ws.current.readyState === WebSocket.OPEN &&
+      sessionId &&
+      texto !== '' &&
+      !aguardando
+    ) {
+      const payload = JSON.stringify({
+        action: '$default',
+        sessionId,
+        message: texto,
+      });
       ws.current.send(payload);
-      setMensagens(prev => [...prev, { autor: 'Você', texto }]);
+      adicionarMensagem({ autor: 'Você', texto });
       setInput('');
       setAguardando(true);
 
@@ -109,10 +173,10 @@ export default function ChatGemini() {
       limparTimeout();
       timeoutRef.current = window.setTimeout(() => {
         setAguardando(false);
-        setMensagens(prev => [
-          ...prev,
-          { autor: 'Gemini', texto: 'Não recebi resposta. Tente novamente.' },
-        ]);
+        adicionarMensagem({
+          autor: 'Gemini',
+          texto: 'Não recebi resposta. Tente novamente.',
+        });
       }, TIMEOUT_RESPOSTA_MS);
     }
   };

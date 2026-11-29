@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { Button } from '../../components/ui/Button';
 import { TopBar } from '../../components/layout/TopBar';
 import { BottomNavBar } from '../../components/layout/BottomNavBar';
@@ -9,16 +9,30 @@ import {
   mockJogadoresConfirmados,
 } from '../../mock/matchData';
 import { getCurrentProfile } from '../../mock/userData';
+import {
+  GroupServiceError,
+  getActiveGroupId,
+  getGroupDetails,
+  type GroupMember,
+  type GroupMetadata,
+  type GroupRole,
+} from '../../services/groups';
 import type { Route } from '../../App';
 
 type Modalidade = 'futsal' | 'society';
 type GroupTab = 'membros' | 'ranking' | 'historico';
 type NavTab = 'home' | 'groups' | 'alerts' | 'profile';
 
-interface GroupData {
+export interface GroupData {
+  groupId?: string;
   nome: string;
-  modalidades: Modalidade[];
-  fotoCapa: string | null;
+  location?: string;
+  dayOfWeek?: string;
+  description?: string;
+  inviteCode?: string;
+  role?: GroupRole;
+  modalidades?: Modalidade[];
+  fotoCapa?: string | null;
 }
 
 interface GroupDetailPageProps {
@@ -26,18 +40,69 @@ interface GroupDetailPageProps {
   groupData?: GroupData;
 }
 
+/** Extrai modalidades salvas no prefixo "[Futsal, Society]" da descrição. */
+function parseDescriptionAndModalidades(
+  description: string | undefined,
+  fallbackModalidades: Modalidade[] = [],
+): { modalidades: Modalidade[]; cleanDescription: string } {
+  if (!description) return { modalidades: fallbackModalidades, cleanDescription: '' };
+  const match = description.match(/^\[([^\]]+)\]\s*(.*)$/);
+  if (!match) return { modalidades: fallbackModalidades, cleanDescription: description };
+
+  const tags = match[1].toLowerCase();
+  const parsed: Modalidade[] = [];
+  if (tags.includes('futsal')) parsed.push('futsal');
+  if (tags.includes('society')) parsed.push('society');
+
+  return {
+    modalidades: parsed.length > 0 ? parsed : fallbackModalidades,
+    cleanDescription: match[2] ?? '',
+  };
+}
+
 /**
  * Tela de Detalhe do Grupo — RachaoApp
- *
- * - Header com foto de capa + gradiente
- * - Nome do grupo e badges de modalidade
- * - Botão "Criar Racha" (TODO: próxima sprint)
- * - Abas: Membros | Ranking | Histórico (estado vazio)
- * - BottomNavBar com navegação funcional
+ * Carrega metadados e membros reais via GET /groups/{groupId} e permite compartilhar o inviteCode.
  */
 export function GroupDetailPage({ navigate, groupData }: GroupDetailPageProps) {
   const [activeTab, setActiveTab] = useState<GroupTab>('membros');
+  const [metadata, setMetadata] = useState<GroupMetadata | null>(null);
+  const [members, setMembers] = useState<GroupMember[]>([]);
   const sessaoAtiva = getSessaoPartidaAtiva();
+  const resolvedGroupId = groupData?.groupId ?? getActiveGroupId();
+
+  const [loading, setLoading] = useState(() => Boolean(resolvedGroupId));
+  const [loadError, setLoadError] = useState('');
+  const [inviteModalOpen, setInviteModalOpen] = useState(false);
+  const [copied, setCopied] = useState(false);
+
+  useEffect(() => {
+    if (!resolvedGroupId) return;
+    let active = true;
+
+    getGroupDetails(resolvedGroupId)
+      .then((res) => {
+        if (!active) return;
+        setLoadError('');
+        setMetadata(res.group);
+        setMembers(res.members);
+      })
+      .catch((err) => {
+        if (!active) return;
+        setLoadError(
+          err instanceof GroupServiceError
+            ? err.message
+            : 'Não foi possível carregar os detalhes do grupo.',
+        );
+      })
+      .finally(() => {
+        if (active) setLoading(false);
+      });
+
+    return () => {
+      active = false;
+    };
+  }, [resolvedGroupId]);
 
   const tabs: { id: GroupTab; label: string }[] = [
     { id: 'membros', label: 'Membros' },
@@ -45,16 +110,50 @@ export function GroupDetailPage({ navigate, groupData }: GroupDetailPageProps) {
     { id: 'historico', label: 'Histórico' },
   ];
 
-  /* Conecta BottomNavBar à navegação entre telas */
   const handleNavChange = (tab: NavTab) => {
     if (tab === 'home') navigate('home');
+    if (tab === 'groups') navigate('grupos');
     if (tab === 'profile') navigate('perfil');
-    // outros tabs ainda sem tela própria
   };
 
   const modalidadeLabels: Record<Modalidade, string> = {
     futsal: 'Futsal',
     society: 'Society',
+  };
+
+  const displayName = metadata?.name ?? groupData?.nome ?? 'Meu Grupo';
+  const displayLocation = metadata?.location ?? groupData?.location ?? '';
+  const displayDay = metadata?.dayOfWeek ?? groupData?.dayOfWeek ?? '';
+  const inviteCode = metadata?.inviteCode ?? groupData?.inviteCode ?? '';
+  const coverImage = metadata?.coverUrl ?? groupData?.fotoCapa ?? null;
+  const { modalidades, cleanDescription } = parseDescriptionAndModalidades(
+    metadata?.description ?? groupData?.description,
+    groupData?.modalidades ?? [],
+  );
+
+  const handleCopyInvite = async () => {
+    if (!inviteCode) return;
+    try {
+      await navigator.clipboard.writeText(inviteCode);
+      setCopied(true);
+      setTimeout(() => setCopied(false), 2000);
+    } catch {
+      // Fallback caso clipboard não esteja disponível
+    }
+  };
+
+  const handleShareInvite = async () => {
+    if (!inviteCode) return;
+    const text = `Entre no grupo "${displayName}" no RachaoApp usando o código de convite: ${inviteCode}`;
+    if (navigator.share) {
+      try {
+        await navigator.share({ title: `Convite — ${displayName}`, text });
+        return;
+      } catch {
+        // Usuário cancelou o share nativo
+      }
+    }
+    await handleCopyInvite();
   };
 
   return (
@@ -65,15 +164,14 @@ export function GroupDetailPage({ navigate, groupData }: GroupDetailPageProps) {
       <TopBar />
 
       <main className="flex-1 flex flex-col pb-[55px] overflow-y-auto">
-
-        {/* ── Capa ──────────────────────────────────────────────── */}
+        {/* ── Capa + Botão Voltar p/ Meus Grupos ─────────────────── */}
         <div className="relative">
           <div
             className="w-full"
             style={{
-              height: 160,
+              height: 150,
               backgroundColor: '#000F1E',
-              backgroundImage: groupData?.fotoCapa ? `url(${groupData.fotoCapa})` : undefined,
+              backgroundImage: coverImage ? `url(${coverImage})` : undefined,
               backgroundSize: 'cover',
               backgroundPosition: 'center',
             }}
@@ -84,13 +182,25 @@ export function GroupDetailPage({ navigate, groupData }: GroupDetailPageProps) {
             />
           </div>
 
+          <button
+            type="button"
+            onClick={() => navigate('grupos')}
+            className="absolute top-3 left-4 flex items-center gap-1.5 px-3 py-1.5 rounded-full text-[12px] font-medium text-[#CEE5FF] hover:text-white transition-colors"
+            style={{ backgroundColor: 'rgba(0, 15, 30, 0.75)', border: '1px solid #40493D' }}
+          >
+            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round">
+              <polyline points="15 18 9 12 15 6" />
+            </svg>
+            Meus Grupos
+          </button>
+
           {/* Ícone fallback quando sem capa */}
-          {!groupData?.fotoCapa && (
+          {!coverImage && (
             <div
               className="absolute top-1/2 left-1/2 -translate-x-1/2 -translate-y-1/2 flex items-center justify-center rounded-full"
-              style={{ width: 72, height: 72, backgroundColor: '#1A3A5C' }}
+              style={{ width: 68, height: 68, backgroundColor: '#1A3A5C' }}
             >
-              <svg width="32" height="32" viewBox="0 0 24 24" fill="none" stroke="#9FB7D6" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round">
+              <svg width="30" height="30" viewBox="0 0 24 24" fill="none" stroke="#9FB7D6" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round">
                 <path d="M17 21v-2a4 4 0 0 0-4-4H5a4 4 0 0 0-4 4v2" />
                 <circle cx="9" cy="7" r="4" />
                 <path d="M23 21v-2a4 4 0 0 0-3-3.87" />
@@ -100,28 +210,60 @@ export function GroupDetailPage({ navigate, groupData }: GroupDetailPageProps) {
           )}
         </div>
 
-        {/* ── Info + Criar Racha ────────────────────────────────── */}
+        {/* ── Info + Código de Convite + Ações ────────────────────── */}
         <div
           className="px-5 pt-4 pb-5 flex flex-col gap-3"
           style={{ backgroundColor: '#000F1E', borderBottom: '1px solid #40493D' }}
         >
-          {/* Nome */}
-          <h1 className="text-white font-bold text-[22px] leading-tight">
-            {groupData?.nome ?? 'Meu Grupo'}
-          </h1>
+          <div className="flex items-start justify-between gap-3">
+            <div className="min-w-0">
+              <h1 className="text-white font-bold text-[22px] leading-tight truncate">
+                {displayName}
+              </h1>
+              {(displayDay || displayLocation) && (
+                <p className="text-[#9FB7D6] text-[12px] mt-1">
+                  {[displayDay, displayLocation].filter(Boolean).join(' • ')}
+                </p>
+              )}
+              {cleanDescription && (
+                <p className="text-[#6C7278] text-[12px] mt-0.5">{cleanDescription}</p>
+              )}
+            </div>
+
+            {inviteCode && (
+              <button
+                type="button"
+                onClick={() => setInviteModalOpen(true)}
+                className="flex-shrink-0 flex flex-col items-end px-3 py-1.5 rounded-[8px] border transition-opacity hover:opacity-90"
+                style={{ backgroundColor: '#102A43', borderColor: '#40493D' }}
+                title="Código de convite do grupo"
+              >
+                <span className="text-[#6C7278] text-[10px] uppercase tracking-wider">Convite</span>
+                <span className="text-[#C6FF00] font-mono font-bold text-[13px] tracking-widest">
+                  {inviteCode}
+                </span>
+              </button>
+            )}
+          </div>
 
           {/* Badges de modalidade */}
-          <div className="flex items-center gap-2 flex-wrap">
-            {(groupData?.modalidades ?? []).map((mod) => (
-              <span
-                key={mod}
-                className="text-[12px] font-semibold px-3 py-1 rounded-full"
-                style={{ backgroundColor: '#C6FF00', color: '#102A43' }}
-              >
-                {modalidadeLabels[mod]}
-              </span>
-            ))}
-          </div>
+          {modalidades.length > 0 && (
+            <div className="flex items-center gap-2 flex-wrap">
+              {modalidades.map((mod) => (
+                <span
+                  key={mod}
+                  className="text-[12px] font-semibold px-3 py-1 rounded-full"
+                  style={{ backgroundColor: '#C6FF00', color: '#102A43' }}
+                >
+                  {modalidadeLabels[mod]}
+                </span>
+              ))}
+            </div>
+          )}
+
+          {loadError && (
+            <p className="text-red-400 text-[12px] font-medium">{loadError}</p>
+          )}
 
           {/* Banner/CTA: Retomar Partida Pausada (se houver) */}
           {sessaoAtiva && (
@@ -151,8 +293,9 @@ export function GroupDetailPage({ navigate, groupData }: GroupDetailPageProps) {
             style={{ borderRadius: 8, marginTop: 4 }}
             onClick={() =>
               navigate('criar-racha', {
-                nome: groupData?.nome ?? 'Meu Grupo',
-                modalidades: groupData?.modalidades ?? [],
+                groupId: resolvedGroupId ?? undefined,
+                nome: displayName,
+                modalidades,
                 fotoCapa: groupData?.fotoCapa ?? null,
               })
             }
@@ -189,17 +332,81 @@ export function GroupDetailPage({ navigate, groupData }: GroupDetailPageProps) {
               }}
             >
               {tab.label}
+              {tab.id === 'membros' && members.length > 0 ? ` (${members.length})` : ''}
             </button>
           ))}
         </div>
 
         {/* ── Conteúdo da aba ──────────────────────────────────── */}
         <div className="flex-1 px-5 pt-5 pb-4">
-          {activeTab === 'membros' && <MembrosTab />}
+          {activeTab === 'membros' && (
+            <MembrosTab
+              members={members}
+              loading={loading}
+              canInvite={Boolean(inviteCode)}
+              onInviteClick={() => setInviteModalOpen(true)}
+            />
+          )}
           {activeTab === 'ranking' && <RankingTab />}
           {activeTab === 'historico' && <HistoricoTab />}
         </div>
       </main>
+
+      {/* Modal de Convite por Código */}
+      {inviteModalOpen && inviteCode && (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center px-6"
+          style={{ backgroundColor: 'rgba(0, 15, 30, 0.8)' }}
+          onClick={() => setInviteModalOpen(false)}
+        >
+          <div
+            className="w-full max-w-[340px] rounded-[12px] p-5 flex flex-col gap-4"
+            style={{ backgroundColor: '#000F1E', border: '1px solid #40493D' }}
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="flex items-center justify-between">
+              <h2 className="text-white font-bold text-[16px]">Convidar para o grupo</h2>
+              <button
+                type="button"
+                onClick={() => setInviteModalOpen(false)}
+                className="text-[#9FB7D6] hover:text-white text-[20px] leading-none"
+                aria-label="Fechar"
+              >
+                ×
+              </button>
+            </div>
+
+            <p className="text-[#9FB7D6] text-[13px]">
+              Compartilhe este código com os jogadores. Eles podem entrar clicando em{' '}
+              <strong className="text-white">Entrar com código</strong> na aba Groups ou na tela inicial.
+            </p>
+
+            <div
+              className="w-full py-3 px-4 rounded-[8px] flex items-center justify-between"
+              style={{ backgroundColor: '#102A43', border: '1px dashed #88D982' }}
+            >
+              <span className="font-mono font-bold text-[22px] tracking-[0.25em] text-[#C6FF00]">
+                {inviteCode}
+              </span>
+              <button
+                type="button"
+                onClick={handleCopyInvite}
+                className="px-3 py-1.5 rounded-[6px] text-[12px] font-semibold transition-colors"
+                style={{
+                  backgroundColor: copied ? '#2E7D32' : '#314863',
+                  color: '#FFFFFF',
+                }}
+              >
+                {copied ? 'Copiado!' : 'Copiar'}
+              </button>
+            </div>
+
+            <Button fullWidth style={{ borderRadius: 8 }} onClick={handleShareInvite}>
+              Compartilhar convite
+            </Button>
+          </div>
+        </div>
+      )}
 
       <BottomNavBar
         active="groups"
@@ -224,26 +431,106 @@ function EmptyState({ icon, message }: { icon: React.ReactNode; message: string 
   );
 }
 
-function MembrosTab() {
+function getInitials(nome: string): string {
+  return nome
+    .split(' ')
+    .filter(Boolean)
+    .slice(0, 2)
+    .map((w) => w[0].toUpperCase())
+    .join('');
+}
+
+function MembrosTab({
+  members,
+  loading,
+  canInvite,
+  onInviteClick,
+}: {
+  members: GroupMember[];
+  loading: boolean;
+  canInvite: boolean;
+  onInviteClick: () => void;
+}) {
+  if (loading) {
+    return (
+      <div className="py-10 text-center text-[#9FB7D6] text-[13px]">
+        Carregando membros...
+      </div>
+    );
+  }
+
   return (
     <div className="flex flex-col gap-4">
       <div className="flex items-center justify-between">
-        <span className="text-[#9FB7D6] text-[13px]">0 membros</span>
-        <button type="button" disabled className="text-[#6C7278] text-[12px] font-medium opacity-50" title="Em breve">
-          + Convidar
-        </button>
+        <span className="text-[#9FB7D6] text-[13px]">
+          {members.length} {members.length === 1 ? 'membro' : 'membros'}
+        </span>
+        {canInvite && (
+          <button
+            type="button"
+            onClick={onInviteClick}
+            className="text-[#C6FF00] hover:opacity-80 text-[13px] font-semibold transition-opacity"
+          >
+            + Convidar
+          </button>
+        )}
       </div>
-      <EmptyState
-        icon={
-          <svg width="40" height="40" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round">
-            <path d="M17 21v-2a4 4 0 0 0-4-4H5a4 4 0 0 0-4 4v2" />
-            <circle cx="9" cy="7" r="4" />
-            <line x1="23" y1="11" x2="17" y2="11" />
-            <line x1="20" y1="8" x2="20" y2="14" />
-          </svg>
-        }
-        message="Nenhum membro ainda. Convide jogadores para começar!"
-      />
+
+      {members.length === 0 ? (
+        <EmptyState
+          icon={
+            <svg width="40" height="40" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round">
+              <path d="M17 21v-2a4 4 0 0 0-4-4H5a4 4 0 0 0-4 4v2" />
+              <circle cx="9" cy="7" r="4" />
+              <line x1="23" y1="11" x2="17" y2="11" />
+              <line x1="20" y1="8" x2="20" y2="14" />
+            </svg>
+          }
+          message="Nenhum membro encontrado. Convide jogadores compartilhando o código do grupo!"
+        />
+      ) : (
+        <div className="flex flex-col gap-2.5">
+          {members.map((member) => {
+            const isAdmin = member.role === 'ADMIN';
+            return (
+              <div
+                key={member.userId}
+                className="flex items-center justify-between gap-3 px-3.5 py-3 rounded-[8px]"
+                style={{ backgroundColor: '#000F1E', border: '1px solid #40493D' }}
+              >
+                <div className="flex items-center gap-3 min-w-0">
+                  <div
+                    className="w-10 h-10 rounded-full flex items-center justify-center flex-shrink-0 font-bold text-[13px]"
+                    style={{ backgroundColor: '#1A3A5C', color: '#CEE5FF' }}
+                  >
+                    {getInitials(member.userName || 'JG')}
+                  </div>
+                  <div className="min-w-0">
+                    <p className="text-[#CEE5FF] text-[14px] font-semibold truncate">
+                      {member.userName || 'Jogador'}
+                    </p>
+                    {member.joinedAt && (
+                      <p className="text-[#6C7278] text-[11px]">
+                        Desde {new Date(member.joinedAt).toLocaleDateString('pt-BR')}
+                      </p>
+                    )}
+                  </div>
+                </div>
+
+                <span
+                  className="px-2.5 py-0.5 rounded-full text-[11px] font-bold flex-shrink-0"
+                  style={{
+                    backgroundColor: isAdmin ? '#C6FF00' : '#1A3A5C',
+                    color: isAdmin ? '#102A43' : '#9FB7D6',
+                  }}
+                >
+                  {isAdmin ? 'Admin' : 'Membro'}
+                </span>
+              </div>
+            );
+          })}
+        </div>
+      )}
     </div>
   );
 }

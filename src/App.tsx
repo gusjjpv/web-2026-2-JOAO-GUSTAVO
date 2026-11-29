@@ -6,6 +6,7 @@ import { ForgotPasswordPage } from './pages/auth/ForgotPasswordPage';
 import { PlayerInfoPage } from './pages/auth/PlayerInfoPage';
 import { UploadPhotoPage } from './pages/auth/UploadPhotoPage';
 import { HomePage } from './pages/home/HomePage';
+import { GroupsPage } from './pages/group/GroupsPage';
 import { CreateGroupPage } from './pages/group/CreateGroupPage';
 import { GroupDetailPage } from './pages/group/GroupDetailPage';
 import { ProfilePage } from './pages/profile/ProfilePage';
@@ -25,6 +26,7 @@ export type Route =
   | 'player-info'
   | 'upload-photo'
   | 'home'
+  | 'grupos'
   | 'criar-grupo'
   | 'detalhe-grupo'
   | 'criar-racha'
@@ -92,6 +94,12 @@ function App() {
       {current === 'player-info' && <PlayerInfoPage navigate={navigate} />}
       {current === 'upload-photo' && <UploadPhotoPage navigate={navigate} />}
       {current === 'home' && <HomePage navigate={navigate} />}
+      {current === 'grupos' && (
+        <GroupsPage
+          navigate={navigate}
+          focusJoin={Boolean((routeState as { focusJoin?: boolean } | null)?.focusJoin)}
+        />
+      )}
       {current === 'criar-grupo' && <CreateGroupPage navigate={navigate} />}
       {current === 'detalhe-grupo' && (
         <GroupDetailPage
