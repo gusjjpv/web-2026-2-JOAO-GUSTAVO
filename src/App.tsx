@@ -8,6 +8,7 @@ import { UploadPhotoPage } from './pages/auth/UploadPhotoPage';
 import { HomePage } from './pages/home/HomePage';
 import { GroupsPage } from './pages/group/GroupsPage';
 import { CreateGroupPage } from './pages/group/CreateGroupPage';
+import { EditGroupPage } from './pages/group/EditGroupPage';
 import { GroupDetailPage } from './pages/group/GroupDetailPage';
 import { ProfilePage } from './pages/profile/ProfilePage';
 import { EditProfilePage } from './pages/profile/EditProfilePage';
@@ -28,6 +29,7 @@ export type Route =
   | 'home'
   | 'grupos'
   | 'criar-grupo'
+  | 'editar-grupo'
   | 'detalhe-grupo'
   | 'criar-racha'
   | 'perfil'
@@ -101,6 +103,12 @@ function App() {
         />
       )}
       {current === 'criar-grupo' && <CreateGroupPage navigate={navigate} />}
+      {current === 'editar-grupo' && (
+        <EditGroupPage
+          navigate={navigate}
+          groupData={routeState as Parameters<typeof EditGroupPage>[0]['groupData']}
+        />
+      )}
       {current === 'detalhe-grupo' && (
         <GroupDetailPage
           navigate={navigate}

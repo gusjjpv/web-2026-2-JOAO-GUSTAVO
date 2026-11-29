@@ -12,14 +12,16 @@ import { getCurrentProfile } from '../../mock/userData';
 import {
   GroupServiceError,
   getActiveGroupId,
+  getCurrentUserId,
   getGroupDetails,
+  parseDescriptionAndModalidades,
   type GroupMember,
   type GroupMetadata,
+  type GroupModalidade,
   type GroupRole,
 } from '../../services/groups';
 import type { Route } from '../../App';
 
-type Modalidade = 'futsal' | 'society';
 type GroupTab = 'membros' | 'ranking' | 'historico';
 type NavTab = 'home' | 'groups' | 'alerts' | 'profile';
 
@@ -31,33 +33,13 @@ export interface GroupData {
   description?: string;
   inviteCode?: string;
   role?: GroupRole;
-  modalidades?: Modalidade[];
+  modalidades?: GroupModalidade[];
   fotoCapa?: string | null;
 }
 
 interface GroupDetailPageProps {
   navigate: (route: Route, state?: unknown) => void;
   groupData?: GroupData;
-}
-
-/** Extrai modalidades salvas no prefixo "[Futsal, Society]" da descrição. */
-function parseDescriptionAndModalidades(
-  description: string | undefined,
-  fallbackModalidades: Modalidade[] = [],
-): { modalidades: Modalidade[]; cleanDescription: string } {
-  if (!description) return { modalidades: fallbackModalidades, cleanDescription: '' };
-  const match = description.match(/^\[([^\]]+)\]\s*(.*)$/);
-  if (!match) return { modalidades: fallbackModalidades, cleanDescription: description };
-
-  const tags = match[1].toLowerCase();
-  const parsed: Modalidade[] = [];
-  if (tags.includes('futsal')) parsed.push('futsal');
-  if (tags.includes('society')) parsed.push('society');
-
-  return {
-    modalidades: parsed.length > 0 ? parsed : fallbackModalidades,
-    cleanDescription: match[2] ?? '',
-  };
 }
 
 /**
@@ -68,6 +50,7 @@ export function GroupDetailPage({ navigate, groupData }: GroupDetailPageProps) {
   const [activeTab, setActiveTab] = useState<GroupTab>('membros');
   const [metadata, setMetadata] = useState<GroupMetadata | null>(null);
   const [members, setMembers] = useState<GroupMember[]>([]);
+  const [currentUserId, setCurrentUserId] = useState<string | null>(null);
   const sessaoAtiva = getSessaoPartidaAtiva();
   const resolvedGroupId = groupData?.groupId ?? getActiveGroupId();
 
@@ -75,6 +58,16 @@ export function GroupDetailPage({ navigate, groupData }: GroupDetailPageProps) {
   const [loadError, setLoadError] = useState('');
   const [inviteModalOpen, setInviteModalOpen] = useState(false);
   const [copied, setCopied] = useState(false);
+
+  useEffect(() => {
+    let active = true;
+    getCurrentUserId().then((uid) => {
+      if (active) setCurrentUserId(uid);
+    });
+    return () => {
+      active = false;
+    };
+  }, []);
 
   useEffect(() => {
     if (!resolvedGroupId) return;
@@ -116,7 +109,7 @@ export function GroupDetailPage({ navigate, groupData }: GroupDetailPageProps) {
     if (tab === 'profile') navigate('perfil');
   };
 
-  const modalidadeLabels: Record<Modalidade, string> = {
+  const modalidadeLabels: Record<GroupModalidade, string> = {
     futsal: 'Futsal',
     society: 'Society',
   };
@@ -126,10 +119,20 @@ export function GroupDetailPage({ navigate, groupData }: GroupDetailPageProps) {
   const displayDay = (metadata?.dayOfWeek ?? groupData?.dayOfWeek ?? '').trim() || 'Sem dia fixo';
   const inviteCode = metadata?.inviteCode ?? groupData?.inviteCode ?? '';
   const coverImage = metadata?.coverUrl ?? groupData?.fotoCapa ?? null;
+  const rawDescription = metadata?.description ?? groupData?.description;
   const { modalidades, cleanDescription } = parseDescriptionAndModalidades(
-    metadata?.description ?? groupData?.description,
+    rawDescription,
     groupData?.modalidades ?? [],
   );
+
+  // Verifica se o usuário autenticado é ADMIN deste grupo
+  const myMember = currentUserId
+    ? members.find((m) => m.userId === currentUserId)
+    : undefined;
+  const isAdmin =
+    myMember?.role === 'ADMIN' ||
+    (Boolean(currentUserId) && metadata?.ownerId === currentUserId) ||
+    (!myMember && groupData?.role === 'ADMIN');
 
   const handleCopyInvite = async () => {
     if (!inviteCode) return;
@@ -203,15 +206,45 @@ export function GroupDetailPage({ navigate, groupData }: GroupDetailPageProps) {
           className="px-5 pt-4 pb-5 flex flex-col gap-3"
           style={{ backgroundColor: '#000F1E', borderBottom: '1px solid #40493D' }}
         >
-          <div className="min-w-0">
-            <h1 className="text-white font-bold text-[22px] leading-tight truncate">
-              {displayName}
-            </h1>
-            <p className="text-[#9FB7D6] text-[12px] mt-1">
-              {[displayDay, displayLocation].filter(Boolean).join(' • ')}
-            </p>
-            {cleanDescription && (
-              <p className="text-[#6C7278] text-[12px] mt-0.5">{cleanDescription}</p>
+          <div className="flex items-start justify-between gap-3">
+            <div className="min-w-0">
+              <h1 className="text-white font-bold text-[22px] leading-tight truncate">
+                {displayName}
+              </h1>
+              <p className="text-[#9FB7D6] text-[12px] mt-1">
+                {[displayDay, displayLocation].filter(Boolean).join(' • ')}
+              </p>
+              {cleanDescription && (
+                <p className="text-[#6C7278] text-[12px] mt-0.5">{cleanDescription}</p>
+              )}
+            </div>
+
+            {isAdmin && (
+              <button
+                type="button"
+                onClick={() =>
+                  navigate('editar-grupo', {
+                    groupId: resolvedGroupId ?? undefined,
+                    nome: displayName,
+                    location: displayLocation,
+                    dayOfWeek: displayDay,
+                    description: rawDescription,
+                    inviteCode,
+                    role: 'ADMIN',
+                    modalidades,
+                    fotoCapa: coverImage,
+                  })
+                }
+                className="flex-shrink-0 flex items-center justify-center rounded-full hover:opacity-80 transition-opacity"
+                style={{ width: 32, height: 32, backgroundColor: '#1A3A5C' }}
+                aria-label="Configurações do grupo"
+                title="Configurações do grupo"
+              >
+                <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="#9FB7D6" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+                  <path d="M11 4H4a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2v-7" />
+                  <path d="M18.5 2.5a2.121 2.121 0 0 1 3 3L12 15l-4 1 1-4 9.5-9.5z" />
+                </svg>
+              </button>
             )}
           </div>
 

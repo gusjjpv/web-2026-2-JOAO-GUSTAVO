@@ -1,6 +1,27 @@
 import { fetchAuthSession } from 'aws-amplify/auth';
 
 export type GroupRole = 'ADMIN' | 'MEMBER';
+export type GroupModalidade = 'futsal' | 'society';
+
+/** Extrai modalidades salvas no prefixo "[Futsal, Society]" da descrição. */
+export function parseDescriptionAndModalidades(
+  description: string | undefined,
+  fallbackModalidades: GroupModalidade[] = [],
+): { modalidades: GroupModalidade[]; cleanDescription: string } {
+  if (!description) return { modalidades: fallbackModalidades, cleanDescription: '' };
+  const match = description.match(/^\[([^\]]+)\]\s*(.*)$/);
+  if (!match) return { modalidades: fallbackModalidades, cleanDescription: description };
+
+  const tags = match[1].toLowerCase();
+  const parsed: GroupModalidade[] = [];
+  if (tags.includes('futsal')) parsed.push('futsal');
+  if (tags.includes('society')) parsed.push('society');
+
+  return {
+    modalidades: parsed.length > 0 ? parsed : fallbackModalidades,
+    cleanDescription: match[2] ?? '',
+  };
+}
 
 export const ALLOWED_COVER_TYPES = ['image/jpeg', 'image/png', 'image/webp'] as const;
 export const MAX_COVER_SIZE_BYTES = 2 * 1024 * 1024; // 2 MB
@@ -74,6 +95,25 @@ export interface CreateGroupResponse {
   uploadUrl?: string | null;
 }
 
+export interface UpdateGroupInput {
+  name: string;
+  dayOfWeek: string;
+  description: string;
+}
+
+export interface UpdateGroupResponse {
+  groupId: string;
+  name: string;
+  location: string;
+  dayOfWeek: string;
+  description: string;
+  inviteCode: string;
+  updatedAt?: string;
+  coverKey?: string | null;
+  coverUrl?: string | null;
+  uploadUrl?: string | null;
+}
+
 export interface JoinGroupResponse {
   message: string;
   groupId: string;
@@ -130,6 +170,20 @@ async function getBearerToken(): Promise<string> {
     throw new GroupServiceError('Sessão expirada. Faça login novamente.', 401);
   }
   return token;
+}
+
+/** Retorna o `sub` (userId no DynamoDB) do usuário autenticado no Cognito. */
+export async function getCurrentUserId(): Promise<string | null> {
+  try {
+    const session = await fetchAuthSession();
+    const idSub = session.tokens?.idToken?.payload?.sub;
+    if (typeof idSub === 'string' && idSub) return idSub;
+    const accessSub = session.tokens?.accessToken?.payload?.sub;
+    if (typeof accessSub === 'string' && accessSub) return accessSub;
+    return null;
+  } catch {
+    return null;
+  }
 }
 
 async function safeParseJson<T>(res: Response): Promise<T | null> {
@@ -284,6 +338,77 @@ export async function joinGroupByCode(inviteCode: string): Promise<JoinGroupResp
       data?.error || `Não foi possível entrar no grupo (${res.status}).`,
       res.status,
     );
+  }
+
+  setActiveGroupId(data.groupId);
+  return data;
+}
+
+/**
+ * PUT /groups/{groupId} -> Atualiza configurações do grupo (apenas ADMIN).
+ * Não envia nem permite alterar o inviteCode.
+ * Se uma nova capa for enviada, faz upload direto para o S3 via uploadUrl.
+ */
+export async function updateGroup(
+  groupId: string,
+  input: UpdateGroupInput,
+  coverFile?: File | null,
+): Promise<UpdateGroupResponse> {
+  if (coverFile) {
+    const err = validateGroupCover(coverFile);
+    if (err) throw new GroupServiceError(err, 400);
+  }
+
+  const baseUrl = resolveApiBaseUrl();
+  const token = await getBearerToken();
+
+  const payload: Record<string, unknown> = {
+    name: input.name.trim(),
+    dayOfWeek: input.dayOfWeek.trim() || 'Sem dia fixo',
+    description: input.description.trim(),
+  };
+
+  if (coverFile) {
+    payload.fileSize = coverFile.size;
+    payload.fileType = coverFile.type;
+  }
+
+  const res = await fetch(`${baseUrl}/groups/${encodeURIComponent(groupId)}`, {
+    method: 'PUT',
+    headers: {
+      Authorization: `Bearer ${token}`,
+      'Content-Type': 'application/json',
+    },
+    body: JSON.stringify(payload),
+  });
+
+  const data = await safeParseJson<UpdateGroupResponse & { error?: string }>(res);
+
+  if (!res.ok || !data?.groupId) {
+    throw new GroupServiceError(
+      data?.error ||
+        (res.status === 403
+          ? 'Apenas administradores podem editar as configurações do grupo.'
+          : `Não foi possível atualizar o grupo (${res.status}).`),
+      res.status,
+    );
+  }
+
+  if (coverFile && data.uploadUrl) {
+    const s3Res = await fetch(data.uploadUrl, {
+      method: 'PUT',
+      headers: {
+        'Content-Type': coverFile.type,
+      },
+      body: coverFile,
+    });
+
+    if (!s3Res.ok) {
+      throw new GroupServiceError(
+        `Configurações salvas, mas houve falha ao enviar a nova foto de capa (${s3Res.status}).`,
+        s3Res.status,
+      );
+    }
   }
 
   setActiveGroupId(data.groupId);
