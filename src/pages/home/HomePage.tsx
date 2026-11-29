@@ -36,7 +36,7 @@ export function HomePage({ navigate }: HomePageProps) {
 
   const handleNavChange = (tab: NavTab) => {
     setActiveTab(tab);
-    if (tab === 'groups') navigate('detalhe-grupo');
+    if (tab === 'groups') navigate('grupos');
     if (tab === 'profile') navigate('perfil');
   };
 
@@ -53,7 +53,7 @@ export function HomePage({ navigate }: HomePageProps) {
       >
         <Button
           style={{ width: 196, borderRadius: 8 }}
-          onClick={() => console.log('Encontre um Racha')}
+          onClick={() => navigate('grupos', { focusJoin: true })}
         >
           Encontre um Racha
         </Button>
