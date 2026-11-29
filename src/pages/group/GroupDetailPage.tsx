@@ -344,6 +344,7 @@ export function GroupDetailPage({ navigate, groupData }: GroupDetailPageProps) {
           {activeTab === 'membros' && (
             <MembrosTab
               members={members}
+              currentUserId={currentUserId}
               loading={loading}
               canInvite={Boolean(inviteCode)}
               onInviteClick={() => setInviteModalOpen(true)}
@@ -442,17 +443,49 @@ function getInitials(nome: string): string {
     .join('');
 }
 
+function MemberAvatar({
+  photoUrl,
+  name,
+}: {
+  photoUrl: string | null | undefined;
+  name: string;
+}) {
+  const [imgError, setImgError] = useState(false);
+
+  return (
+    <div
+      className="w-10 h-10 rounded-full flex items-center justify-center flex-shrink-0 overflow-hidden font-bold text-[13px]"
+      style={{ backgroundColor: '#1A3A5C', color: '#CEE5FF' }}
+    >
+      {photoUrl && !imgError ? (
+        <img
+          src={photoUrl}
+          alt={name}
+          className="w-full h-full object-cover"
+          onError={() => setImgError(true)}
+        />
+      ) : (
+        getInitials(name || 'JG')
+      )}
+    </div>
+  );
+}
+
 function MembrosTab({
   members,
+  currentUserId,
   loading,
   canInvite,
   onInviteClick,
 }: {
   members: GroupMember[];
+  currentUserId: string | null;
   loading: boolean;
   canInvite: boolean;
   onInviteClick: () => void;
 }) {
+  const myLocalPhoto = getCurrentProfile().fotoPerfil;
+
   if (loading) {
     return (
       <div className="py-10 text-center text-[#9FB7D6] text-[13px]">
@@ -494,6 +527,10 @@ function MembrosTab({
         <div className="flex flex-col gap-2.5">
           {members.map((member) => {
             const isAdmin = member.role === 'ADMIN';
+            const avatarUrl =
+              member.photoUrl ||
+              (currentUserId && member.userId === currentUserId ? myLocalPhoto : null);
+
             return (
               <div
                 key={member.userId}
@@ -501,12 +538,10 @@ function MembrosTab({
                 style={{ backgroundColor: '#000F1E', border: '1px solid #40493D' }}
               >
                 <div className="flex items-center gap-3 min-w-0">
-                  <div
-                    className="w-10 h-10 rounded-full flex items-center justify-center flex-shrink-0 font-bold text-[13px]"
-                    style={{ backgroundColor: '#1A3A5C', color: '#CEE5FF' }}
-                  >
-                    {getInitials(member.userName || 'JG')}
-                  </div>
+                  <MemberAvatar
+                    photoUrl={avatarUrl}
+                    name={member.userName || 'Jogador'}
+                  />
                   <div className="min-w-0">
                     <p className="text-[#CEE5FF] text-[14px] font-semibold truncate">
                       {member.userName || 'Jogador'}

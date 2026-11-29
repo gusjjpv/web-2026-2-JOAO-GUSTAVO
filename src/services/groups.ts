@@ -68,6 +68,7 @@ export interface GroupMember {
   userName: string;
   role: GroupRole;
   joinedAt: string;
+  photoUrl?: string | null;
 }
 
 export interface GroupDetailsResponse {
