@@ -26,3 +26,8 @@ dist-ssr
 *.sln
 *.sw?
 docs
+
+# AWS SAM build artifacts e configuracao local
+.aws-sam
+infra/.aws-sam
+infra/samconfig.toml
