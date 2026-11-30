@@ -1,0 +1,9 @@
+version = 0.1
+
+[default.deploy.parameters]
+stack_name = "rachao-app-dns-infra"
+region = "us-east-1"
+confirm_changeset = false
+capabilities = "CAPABILITY_IAM"
+s3_prefix = "sam-deploy"
+# Preencha s3_bucket e parameter_overrides no arquivo samconfig.toml (ignorado pelo git)
