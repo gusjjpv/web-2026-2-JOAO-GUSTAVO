@@ -1,6 +1,13 @@
-import { useState, useRef, type FormEvent } from 'react';
+import { useEffect, useState, useRef, type FormEvent } from 'react';
 import { InputField } from '../../components/ui/InputField';
+import { Dropdown } from '../../components/ui/Dropdown';
 import { Button } from '../../components/ui/Button';
+import {
+  ALLOWED_COVER_TYPES,
+  GroupServiceError,
+  createGroup,
+  validateGroupCover,
+} from '../../services/groups';
 import type { Route } from '../../App';
 
 interface CreateGroupPageProps {
@@ -11,7 +18,10 @@ type Modalidade = 'futsal' | 'society';
 
 interface GroupForm {
   nome: string;
-  modalidades: Modalidade[]; // multi-seleção
+  location: string;
+  dayOfWeek: string;
+  description: string;
+  modalidades: Modalidade[];
   fotoCapa: string | null;
 }
 
@@ -22,22 +32,44 @@ const MODALIDADES: { label: string; value: Modalidade }[] = [
   { label: 'Society', value: 'society' },
 ];
 
+const DIAS_SEMANA = [
+  { label: 'Sem dia fixo', value: '' },
+  { label: 'Segunda-feira', value: 'Segunda-feira' },
+  { label: 'Terça-feira', value: 'Terça-feira' },
+  { label: 'Quarta-feira', value: 'Quarta-feira' },
+  { label: 'Quinta-feira', value: 'Quinta-feira' },
+  { label: 'Sexta-feira', value: 'Sexta-feira' },
+  { label: 'Sábado', value: 'Sábado' },
+  { label: 'Domingo', value: 'Domingo' },
+];
+
 /**
  * Página de Criação de Grupo — RachaoApp
- *
- * Campos:
- *  - Foto de capa (opcional)
- *  - Nome do grupo (obrigatório, 3–50 chars)
- *  - Modalidades (Futsal e/ou Society — multi-seleção)
+ * Persiste no DynamoDB via POST /groups e adiciona o criador como ADMIN.
  */
 export function CreateGroupPage({ navigate }: CreateGroupPageProps) {
   const [form, setForm] = useState<GroupForm>({
     nome: '',
+    location: '',
+    dayOfWeek: '',
+    description: '',
     modalidades: [],
     fotoCapa: null,
   });
   const [errors, setErrors] = useState<FormErrors>({});
+  const [coverFile, setCoverFile] = useState<File | null>(null);
+  const [coverError, setCoverError] = useState('');
+  const [serverError, setServerError] = useState('');
+  const [saving, setSaving] = useState(false);
   const fileInputRef = useRef<HTMLInputElement>(null);
+
+  useEffect(() => {
+    return () => {
+      if (form.fotoCapa?.startsWith('blob:')) {
+        URL.revokeObjectURL(form.fotoCapa);
+      }
+    };
+  }, [form.fotoCapa]);
 
   /* ── Foto de capa ────────────────────────────────────────────────────── */
   const handleCoverClick = () => fileInputRef.current?.click();
@@ -45,10 +77,18 @@ export function CreateGroupPage({ navigate }: CreateGroupPageProps) {
   const handleFileChange = (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
     if (!file) return;
-    const reader = new FileReader();
-    reader.onload = (ev) =>
-      setForm((prev) => ({ ...prev, fotoCapa: ev.target?.result as string }));
-    reader.readAsDataURL(file);
+
+    const validationError = validateGroupCover(file);
+    if (validationError) {
+      setCoverError(validationError);
+      e.target.value = '';
+      return;
+    }
+
+    setCoverError('');
+    setCoverFile(file);
+    const previewUrl = URL.createObjectURL(file);
+    setForm((prev) => ({ ...prev, fotoCapa: previewUrl }));
   };
 
   /* ── Modalidade (toggle multi-select) ───────────────────────────────── */
@@ -78,19 +118,54 @@ export function CreateGroupPage({ navigate }: CreateGroupPageProps) {
   };
 
   /* ── Submit ──────────────────────────────────────────────────────────── */
-  const handleSubmit = (e: FormEvent) => {
+  const handleSubmit = async (e: FormEvent) => {
     e.preventDefault();
+    setServerError('');
+
     const errs = validate();
-    if (Object.keys(errs).length > 0) { setErrors(errs); return; }
+    if (Object.keys(errs).length > 0) {
+      setErrors(errs);
+      return;
+    }
 
-    // TODO: POST /grupos (API)
-    const groupData = {
-      nome: form.nome.trim(),
-      modalidades: form.modalidades,
-      fotoCapa: form.fotoCapa,
-    };
+    const tagsModalidade = form.modalidades
+      .map((m) => (m === 'futsal' ? 'Futsal' : 'Society'))
+      .join(', ');
+    const fullDescription = form.description.trim()
+      ? `[${tagsModalidade}] ${form.description.trim()}`
+      : `[${tagsModalidade}]`;
 
-    navigate('detalhe-grupo', groupData);
+    setSaving(true);
+    try {
+      const created = await createGroup(
+        {
+          name: form.nome.trim(),
+          location: form.location.trim(),
+          dayOfWeek: form.dayOfWeek || 'Sem dia fixo',
+          description: fullDescription,
+        },
+        coverFile,
+      );
+
+      navigate('detalhe-grupo', {
+        groupId: created.groupId,
+        nome: created.name,
+        location: created.location,
+        dayOfWeek: created.dayOfWeek,
+        description: created.description,
+        inviteCode: created.inviteCode,
+        role: created.role,
+        modalidades: form.modalidades,
+      });
+    } catch (err) {
+      setServerError(
+        err instanceof GroupServiceError
+          ? err.message
+          : 'Não foi possível criar o grupo. Tente novamente.',
+      );
+    } finally {
+      setSaving(false);
+    }
   };
 
   return (
@@ -105,8 +180,9 @@ export function CreateGroupPage({ navigate }: CreateGroupPageProps) {
       >
         <button
           type="button"
-          onClick={() => navigate('home')}
-          className="flex items-center gap-2 text-[#BFCABA] hover:text-white transition-colors text-[14px] font-medium"
+          onClick={() => navigate('grupos')}
+          disabled={saving}
+          className="flex items-center gap-2 text-[#BFCABA] hover:text-white transition-colors text-[14px] font-medium disabled:opacity-50"
           aria-label="Voltar"
         >
           <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
@@ -120,7 +196,7 @@ export function CreateGroupPage({ navigate }: CreateGroupPageProps) {
       </header>
 
       {/* Formulário */}
-      <main className="flex-1 flex flex-col items-center px-6 pt-6 pb-10">
+      <main className="flex-1 flex flex-col items-center px-6 pt-6 pb-10 overflow-y-auto">
         <form
           onSubmit={handleSubmit}
           className="flex flex-col gap-5 w-full"
@@ -136,6 +212,7 @@ export function CreateGroupPage({ navigate }: CreateGroupPageProps) {
             <button
               type="button"
               onClick={handleCoverClick}
+              disabled={saving}
               className="w-full rounded-[12px] overflow-hidden flex items-center justify-center transition-opacity hover:opacity-80"
               style={{
                 height: 140,
@@ -158,7 +235,16 @@ export function CreateGroupPage({ navigate }: CreateGroupPageProps) {
               )}
             </button>
 
-            <input ref={fileInputRef} type="file" accept="image/*" className="hidden" onChange={handleFileChange} />
+            <input
+              ref={fileInputRef}
+              type="file"
+              accept={ALLOWED_COVER_TYPES.join(',')}
+              className="hidden"
+              onChange={handleFileChange}
+            />
+            {coverError && (
+              <span className="text-red-400 text-[12px] font-medium mt-1">{coverError}</span>
+            )}
           </div>
 
           {/* Nome do grupo */}
@@ -173,6 +259,24 @@ export function CreateGroupPage({ navigate }: CreateGroupPageProps) {
             }}
             error={errors.nome}
             maxLength={50}
+          />
+
+          {/* Local padrão */}
+          <InputField
+            label="Local habitual (opcional)"
+            type="text"
+            placeholder="Ex: Arena UFERSA"
+            value={form.location}
+            onChange={(e) => setForm((prev) => ({ ...prev, location: e.target.value }))}
+            maxLength={80}
+          />
+
+          {/* Dia da semana */}
+          <Dropdown
+            label="Dia da semana (opcional)"
+            options={DIAS_SEMANA}
+            value={form.dayOfWeek}
+            onChange={(val) => setForm((prev) => ({ ...prev, dayOfWeek: val }))}
           />
 
           {/* Modalidades — multi-seleção */}
@@ -208,9 +312,23 @@ export function CreateGroupPage({ navigate }: CreateGroupPageProps) {
             )}
           </div>
 
+          {/* Descrição opcional */}
+          <InputField
+            label="Descrição (opcional)"
+            type="text"
+            placeholder="Ex: Pelada das 19h às 21h"
+            value={form.description}
+            onChange={(e) => setForm((prev) => ({ ...prev, description: e.target.value }))}
+            maxLength={120}
+          />
+
+          {serverError && (
+            <p className="text-red-400 text-[13px] font-medium text-center">{serverError}</p>
+          )}
+
           <div className="flex justify-center mt-2">
-            <Button type="submit" style={{ width: 175, borderRadius: 8 }}>
-              Criar Grupo →
+            <Button type="submit" disabled={saving} style={{ width: 185, borderRadius: 8 }}>
+              {saving ? 'Criando grupo...' : 'Criar Grupo →'}
             </Button>
           </div>
         </form>

@@ -11,6 +11,9 @@ node_modules
 dist
 dist-ssr
 *.local
+.env
+.env.*
+!.env.example
 
 # Editor directories and files
 .vscode/*
@@ -23,3 +26,8 @@ dist-ssr
 *.sln
 *.sw?
 docs
+
+# AWS SAM build artifacts e configuracao local
+.aws-sam
+infra/.aws-sam
+infra/samconfig.toml

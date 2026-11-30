@@ -4,12 +4,11 @@ import { BottomNavBar } from '../../components/layout/BottomNavBar';
 import {
   getCurrentProfile,
   getCurrentStats,
-  mockUserGroups,
   resetProfileStore,
-  type UserGroup,
 } from '../../mock/userData';
 import { logout } from '../../services/auth';
 import { fetchUserProfile } from '../../services/profile';
+import { listMyGroups, type GroupSummary } from '../../services/groups';
 import type { Route } from '../../App';
 
 type NavTab = 'home' | 'groups' | 'alerts' | 'profile';
@@ -34,6 +33,8 @@ export function ProfilePage({ navigate }: ProfilePageProps) {
   const [loggingOut, setLoggingOut] = useState(false);
   const [profile, setProfile] = useState(() => getCurrentProfile());
   const [stats, setStats] = useState(() => getCurrentStats());
+  const [groups, setGroups] = useState<GroupSummary[]>([]);
+  const [loadingGroups, setLoadingGroups] = useState(true);
 
   useEffect(() => {
     let active = true;
@@ -46,6 +47,18 @@ export function ProfilePage({ navigate }: ProfilePageProps) {
       .catch((err) => {
         console.error('Erro ao carregar perfil da API:', err);
       });
+
+    listMyGroups()
+      .then((items) => {
+        if (active) setGroups(items);
+      })
+      .catch((err) => {
+        console.error('Erro ao carregar grupos da API:', err);
+      })
+      .finally(() => {
+        if (active) setLoadingGroups(false);
+      });
+
     return () => {
       active = false;
     };
@@ -54,7 +67,7 @@ export function ProfilePage({ navigate }: ProfilePageProps) {
   const handleNavChange = (tab: NavTab) => {
     setActiveNav(tab);
     if (tab === 'home') navigate('home');
-    if (tab === 'groups') navigate('detalhe-grupo');
+    if (tab === 'groups') navigate('grupos');
   };
 
   const handleLogout = async () => {
@@ -68,8 +81,6 @@ export function ProfilePage({ navigate }: ProfilePageProps) {
       setLoggingOut(false);
     }
   };
-
-  const groups = mockUserGroups;
 
   return (
     <div
@@ -222,28 +233,47 @@ export function ProfilePage({ navigate }: ProfilePageProps) {
               type="button"
               className="text-[13px] font-medium hover:opacity-80 transition-opacity"
               style={{ color: '#88D982' }}
-              onClick={() => console.log('TODO: ver todos os grupos')}
+              onClick={() => navigate('grupos')}
             >
-              View All
+              Ver todos
             </button>
           </div>
 
           {/* Lista de grupos */}
-          <div className="flex flex-col gap-3">
-            {groups.map((group) => (
-              <GroupCard
-                key={group.id}
-                group={group}
-                onClick={() =>
-                  navigate('detalhe-grupo', {
-                    nome: group.nome,
-                    modalidades: group.modalidades,
-                    fotoCapa: group.fotoCapa,
-                  })
-                }
-              />
-            ))}
-          </div>
+          {loadingGroups ? (
+            <p className="text-[#9FB7D6] text-[13px] text-center py-4">
+              Carregando grupos...
+            </p>
+          ) : groups.length === 0 ? (
+            <button
+              type="button"
+              onClick={() => navigate('grupos')}
+              className="w-full py-5 px-4 rounded-[8px] text-center text-[13px] text-[#9FB7D6] hover:opacity-90 transition-opacity"
+              style={{ backgroundColor: '#000F1E', border: '1px dashed #40493D' }}
+            >
+              Você ainda não participa de nenhum grupo. Toque aqui para criar ou entrar com código!
+            </button>
+          ) : (
+            <div className="flex flex-col gap-3">
+              {groups.slice(0, 4).map((group) => (
+                <GroupCard
+                  key={group.groupId}
+                  group={group}
+                  onClick={() =>
+                    navigate('detalhe-grupo', {
+                      groupId: group.groupId,
+                      nome: group.groupName,
+                      location: group.location,
+                      dayOfWeek: group.dayOfWeek,
+                      inviteCode: group.inviteCode,
+                      role: group.role,
+                      fotoCapa: group.coverUrl ?? null,
+                    })
+                  }
+                />
+              ))}
+            </div>
+          )}
         </div>
 
         {/* ── 4. Sair da conta ─────────────────────────────────── */}
@@ -302,11 +332,18 @@ function getInitials(nome: string): string {
     .join('');
 }
 
-/** Card de grupo com iniciais, nome, membros e próxima partida */
-function GroupCard({ group, onClick }: { group: UserGroup; onClick?: () => void }) {
-  const initials = getInitials(group.nome);
-  // Alterna cor de fundo das iniciais entre grupos
-  const iconBg = group.isAdmin ? '#1A3A5C' : '#2D4A2D';
+/** Card de grupo com iniciais, nome, dia/local e código de convite */
+function GroupCard({ group, onClick }: { group: GroupSummary; onClick?: () => void }) {
+  const initials = getInitials(group.groupName || 'GR');
+  const isAdmin = group.role === 'ADMIN';
+  const iconBg = isAdmin ? '#1A3A5C' : '#2D4A2D';
+  const subtitle = [
+    isAdmin ? 'Admin' : 'Membro',
+    group.dayOfWeek?.trim() || 'Sem dia fixo',
+    group.location,
+  ]
+    .filter(Boolean)
+    .join(' • ');
 
   return (
     <button
@@ -315,16 +352,16 @@ function GroupCard({ group, onClick }: { group: UserGroup; onClick?: () => void 
       className="w-full flex items-center gap-3 py-3 px-4 rounded-[8px] text-left hover:opacity-90 transition-opacity"
       style={{ backgroundColor: '#000F1E', border: '1px solid #40493D' }}
     >
-      {/* Quadrado de iniciais */}
+      {/* Quadrado de iniciais ou foto de capa */}
       <div
-        className="flex-shrink-0 flex items-center justify-center rounded-[8px]"
+        className="flex-shrink-0 flex items-center justify-center rounded-[8px] overflow-hidden"
         style={{ width: 48, height: 48, backgroundColor: iconBg }}
       >
-        {group.fotoCapa ? (
+        {group.coverUrl ? (
           <img
-            src={group.fotoCapa}
-            alt={group.nome}
-            className="w-full h-full object-cover rounded-[8px]"
+            src={group.coverUrl}
+            alt={group.groupName}
+            className="w-full h-full object-cover"
           />
         ) : (
           <span
@@ -336,19 +373,19 @@ function GroupCard({ group, onClick }: { group: UserGroup; onClick?: () => void 
         )}
       </div>
 
-      {/* Nome + membros */}
+      {/* Nome + detalhes */}
       <div className="flex-1 min-w-0">
         <span
           className="block font-semibold text-[14px] truncate"
           style={{ color: '#9FB7D6' }}
         >
-          {group.nome}
+          {group.groupName}
         </span>
         <span
-          className="text-[12px]"
+          className="block text-[12px] truncate"
           style={{ color: '#6C7278' }}
         >
-          {group.totalMembros} Members • Next match: Tomorrow
+          {subtitle}
         </span>
       </div>
 

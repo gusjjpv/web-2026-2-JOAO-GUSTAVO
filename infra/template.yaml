@@ -1,0 +1,187 @@
+AWSTemplateFormatVersion: '2010-09-09'
+Transform: AWS::Serverless-2016-10-31
+Description: >
+  Infraestrutura DNS (Route 53 + ACM + API Gateway Custom Domains) e Authorizer JWT
+  do AWS Cognito para o projeto RachaoApp (www, api e chat).
+
+Parameters:
+  BaseDomain:
+    Type: String
+    Description: Dominio base do aluno no Route 53 (ex. seunome.nomegrupo.web.ufersa.dev.br)
+
+  HostedZoneId:
+    Type: String
+    Description: ID da Hosted Zone publica no Route 53
+
+  FrontendCloudFrontDomain:
+    Type: String
+    Description: Dominio CloudFront da aplicacao frontend (AWS Amplify Hosting)
+
+  HttpApiId:
+    Type: String
+    Description: ID da HTTP API de persistencia (perfil e grupos) no API Gateway V2
+
+  HttpApiStage:
+    Type: String
+    Default: $default
+    Description: Stage da HTTP API de persistencia
+
+  ApiCertificateArn:
+    Type: String
+    Description: ARN do certificado ACM emitido para api.<BaseDomain>
+
+  WebSocketApiId:
+    Type: String
+    Description: ID da WebSocket API do chat de IA no API Gateway V2
+
+  WebSocketApiStage:
+    Type: String
+    Default: production
+    Description: Stage da WebSocket API do chat de IA
+
+  CognitoUserPoolId:
+    Type: String
+    Description: ID do User Pool do AWS Cognito
+
+  CognitoClientId:
+    Type: String
+    Description: App Client ID do AWS Cognito
+
+  LabRoleArn:
+    Type: String
+    Description: ARN da IAM Role existente (ex. LabRole do AWS Academy)
+
+Resources:
+  # ============================================================================
+  # 1. FRONTEND: www.<BaseDomain> -> AWS Amplify / CloudFront
+  # ============================================================================
+  WwwDnsRecord:
+    Type: AWS::Route53::RecordSet
+    Properties:
+      HostedZoneId: !Ref HostedZoneId
+      Name: !Sub www.${BaseDomain}.
+      Type: CNAME
+      TTL: '300'
+      ResourceRecords:
+        - !Ref FrontendCloudFrontDomain
+
+  # ============================================================================
+  # 2. API DE PERSISTENCIA: api.<BaseDomain> -> HTTP API (DynamoDB + S3)
+  # ============================================================================
+  ApiCustomDomain:
+    Type: AWS::ApiGatewayV2::DomainName
+    Properties:
+      DomainName: !Sub api.${BaseDomain}
+      DomainNameConfigurations:
+        - EndpointType: REGIONAL
+          CertificateArn: !Ref ApiCertificateArn
+          SecurityPolicy: TLS_1_2
+
+  ApiPersistenceMapping:
+    Type: AWS::ApiGatewayV2::ApiMapping
+    DependsOn: ApiCustomDomain
+    Properties:
+      DomainName: !Ref ApiCustomDomain
+      ApiId: !Ref HttpApiId
+      Stage: !Ref HttpApiStage
+
+  ApiDnsRecord:
+    Type: AWS::Route53::RecordSet
+    Properties:
+      HostedZoneId: !Ref HostedZoneId
+      Name: !Sub api.${BaseDomain}.
+      Type: A
+      AliasTarget:
+        DNSName: !GetAtt ApiCustomDomain.RegionalDomainName
+        HostedZoneId: !GetAtt ApiCustomDomain.RegionalHostedZoneId
+        EvaluateTargetHealth: false
+
+  # ============================================================================
+  # 3. CHAT DE IA: chat.<BaseDomain> -> WebSocket API + Cognito JWT Authorizer
+  # ============================================================================
+  ChatCertificate:
+    Type: AWS::CertificateManager::Certificate
+    Properties:
+      DomainName: !Sub chat.${BaseDomain}
+      ValidationMethod: DNS
+      DomainValidationOptions:
+        - DomainName: !Sub chat.${BaseDomain}
+          HostedZoneId: !Ref HostedZoneId
+
+  ChatCustomDomain:
+    Type: AWS::ApiGatewayV2::DomainName
+    Properties:
+      DomainName: !Sub chat.${BaseDomain}
+      DomainNameConfigurations:
+        - EndpointType: REGIONAL
+          CertificateArn: !Ref ChatCertificate
+          SecurityPolicy: TLS_1_2
+
+  ChatWebSocketMapping:
+    Type: AWS::ApiGatewayV2::ApiMapping
+    DependsOn: ChatCustomDomain
+    Properties:
+      DomainName: !Ref ChatCustomDomain
+      ApiId: !Ref WebSocketApiId
+      Stage: !Ref WebSocketApiStage
+
+  ChatDnsRecord:
+    Type: AWS::Route53::RecordSet
+    Properties:
+      HostedZoneId: !Ref HostedZoneId
+      Name: !Sub chat.${BaseDomain}.
+      Type: A
+      AliasTarget:
+        DNSName: !GetAtt ChatCustomDomain.RegionalDomainName
+        HostedZoneId: !GetAtt ChatCustomDomain.RegionalHostedZoneId
+        EvaluateTargetHealth: false
+
+  ChatCognitoAuthorizerFunction:
+    Type: AWS::Serverless::Function
+    Properties:
+      FunctionName: rachaoChatCognitoAuthorizer
+      CodeUri: authorizer/
+      Handler: index.handler
+      Runtime: nodejs22.x
+      Timeout: 10
+      MemorySize: 128
+      Role: !Ref LabRoleArn
+      Environment:
+        Variables:
+          COGNITO_USER_POOL_ID: !Ref CognitoUserPoolId
+          COGNITO_CLIENT_ID: !Ref CognitoClientId
+
+  ChatWebSocketAuthorizer:
+    Type: AWS::ApiGatewayV2::Authorizer
+    Properties:
+      ApiId: !Ref WebSocketApiId
+      AuthorizerType: REQUEST
+      Name: cognito-jwt-ws-authorizer
+      IdentitySource:
+        - route.request.querystring.token
+      AuthorizerUri: !Sub arn:aws:apigateway:${AWS::Region}:lambda:path/2015-03-31/functions/${ChatCognitoAuthorizerFunction.Arn}/invocations
+
+  ChatAuthorizerInvokePermission:
+    Type: AWS::Lambda::Permission
+    Properties:
+      FunctionName: !Ref ChatCognitoAuthorizerFunction
+      Action: lambda:InvokeFunction
+      Principal: apigateway.amazonaws.com
+      SourceArn: !Sub arn:aws:execute-api:${AWS::Region}:${AWS::AccountId}:${WebSocketApiId}/authorizers/${ChatWebSocketAuthorizer}
+
+Outputs:
+  FrontendWwwUrl:
+    Description: URL oficial da aplicacao web
+    Value: !Sub https://www.${BaseDomain}
+
+  PersistenceApiUrl:
+    Description: URL oficial da API de persistencia (DynamoDB/S3)
+    Value: !Sub https://api.${BaseDomain}
+
+  ChatWebSocketUrl:
+    Description: URL oficial do WebSocket do Chat de IA protegido com Cognito JWT
+    Value: !Sub wss://chat.${BaseDomain}
+
+  ChatWebSocketAuthorizerId:
+    Description: ID do Authorizer Cognito criado na WebSocket API
+    Value: !Ref ChatWebSocketAuthorizer
