@@ -12,6 +12,7 @@ import { EditGroupPage } from './pages/group/EditGroupPage';
 import { GroupDetailPage } from './pages/group/GroupDetailPage';
 import { ProfilePage } from './pages/profile/ProfilePage';
 import { EditProfilePage } from './pages/profile/EditProfilePage';
+import { PlayerProfilePage } from './pages/profile/PlayerProfilePage';
 import { CreateRachaPage } from './pages/racha/CreateRachaPage';
 import { SorteioPage } from './pages/partida/SorteioPage';
 import { PartidaPage } from './pages/partida/PartidaPage';
@@ -34,6 +35,7 @@ export type Route =
   | 'criar-racha'
   | 'perfil'
   | 'editar-perfil'
+  | 'perfil-jogador'
   | 'sorteio'
   | 'partida';
 
@@ -123,6 +125,12 @@ function App() {
       )}
       {current === 'perfil' && <ProfilePage navigate={navigate} />}
       {current === 'editar-perfil' && <EditProfilePage navigate={navigate} />}
+      {current === 'perfil-jogador' && (
+        <PlayerProfilePage
+          navigate={navigate}
+          state={routeState as Parameters<typeof PlayerProfilePage>[0]['state']}
+        />
+      )}
       {current === 'sorteio' && (
         <SorteioPage
           navigate={navigate}

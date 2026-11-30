@@ -84,6 +84,26 @@ export interface SaveProfilePayload {
   qtdEmpate?: number;
 }
 
+/** Perfil público/esportivo de outro jogador retornado por GET /profile/{userId}. */
+export interface PublicPlayerProfile {
+  userId: string;
+  nome: string;
+  usuario: string;
+  dataCadastro: string | null;
+  posicaoPrincipal: Posicao;
+  posicaoSecundaria: Posicao | null;
+  peDominante: PeDominante;
+  modalidadePreferida: Modalidade;
+  rating: number;
+  partidas: number;
+  gols: number;
+  assistencias: number;
+  vitorias: number;
+  derrotas: number;
+  empates: number;
+  photoUrl: string | null;
+}
+
 interface PutProfileResponse {
   message?: string;
   profile?: ProfileApiItem;
@@ -302,6 +322,76 @@ export async function fetchUserProfile(): Promise<{
 
   const profile = syncProfileToStore(apiProfile, photoUrl, claims);
   return { profile, photoUrl: profile.fotoPerfil };
+}
+
+/**
+ * Busca o perfil público/esportivo de um membro via GET /profile/{userId}.
+ * Não altera o store local do usuário autenticado.
+ * Retorna null quando o jogador ainda não possui registro salvo (404).
+ */
+export async function fetchPublicPlayerProfile(
+  userId: string,
+): Promise<PublicPlayerProfile | null> {
+  const endpoint = `${resolveProfileEndpoint()}/${encodeURIComponent(userId)}`;
+  const { idToken } = await getIdTokenAndClaims();
+
+  const res = await fetch(endpoint, {
+    method: 'GET',
+    headers: {
+      Authorization: `Bearer ${idToken}`,
+    },
+  });
+
+  if (res.status === 404) {
+    return null;
+  }
+
+  const data = await safeParseJson<GetProfileRawResponse>(res);
+
+  if (!res.ok) {
+    throw new ProfileServiceError(
+      data?.error || `Erro ao carregar perfil do jogador (${res.status}).`,
+      res.status,
+    );
+  }
+
+  const apiProfile: Partial<ProfileApiItem> | null =
+    data?.profile !== undefined
+      ? data.profile
+      : data && (data.userId || data.nome !== undefined || data.usuario !== undefined)
+        ? data
+        : null;
+
+  if (!apiProfile) {
+    return null;
+  }
+
+  const resolvedPhotoUrl =
+    data?.photoUrl ?? data?.url ?? data?.downloadUrl ?? data?.imageUrl ?? null;
+
+  const principal = normalizePosicao(apiProfile.posicaoPrincipal, 'Ala');
+  const secundaria = apiProfile.posicaoSecundaria
+    ? normalizePosicao(apiProfile.posicaoSecundaria, principal)
+    : null;
+
+  return {
+    userId: apiProfile.userId || userId,
+    nome: apiProfile.nome || '',
+    usuario: apiProfile.usuario || '',
+    dataCadastro: apiProfile.dataCadastro ?? null,
+    posicaoPrincipal: principal,
+    posicaoSecundaria: secundaria,
+    peDominante: normalizePe(apiProfile.peDominante, 'Destro'),
+    modalidadePreferida: normalizeModalidade(apiProfile.modalidadePreferida, 'futsal'),
+    rating: Number(apiProfile.rating ?? 1000),
+    partidas: Number(apiProfile.qtdPartidas ?? 0),
+    gols: Number(apiProfile.qtdGols ?? 0),
+    assistencias: Number(apiProfile.qtdAssistencias ?? 0),
+    vitorias: Number(apiProfile.qtdVitorias ?? 0),
+    derrotas: Number(apiProfile.qtdDerrotas ?? 0),
+    empates: Number(apiProfile.qtdEmpates ?? apiProfile.qtdEmpate ?? 0),
+    photoUrl: resolvedPhotoUrl,
+  };
 }
 
 /**

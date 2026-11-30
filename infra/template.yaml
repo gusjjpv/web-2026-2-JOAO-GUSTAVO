@@ -51,6 +51,21 @@ Parameters:
     Type: String
     Description: ARN da IAM Role existente (ex. LabRole do AWS Academy)
 
+  ProfileIntegrationId:
+    Type: String
+    Default: ''
+    Description: ID da integracao existente da Lambda profileHandler na HTTP API
+
+  HttpJwtAuthorizerId:
+    Type: String
+    Default: ''
+    Description: ID do JWT Authorizer do Cognito existente na HTTP API
+
+Conditions:
+  HasPublicProfileRoute: !And
+    - !Not [!Equals [!Ref ProfileIntegrationId, '']]
+    - !Not [!Equals [!Ref HttpJwtAuthorizerId, '']]
+
 Resources:
   # ============================================================================
   # 1. FRONTEND: www.<BaseDomain> -> AWS Amplify / CloudFront
@@ -95,6 +110,25 @@ Resources:
         DNSName: !GetAtt ApiCustomDomain.RegionalDomainName
         HostedZoneId: !GetAtt ApiCustomDomain.RegionalHostedZoneId
         EvaluateTargetHealth: false
+
+  PublicProfileRoute:
+    Type: AWS::ApiGatewayV2::Route
+    Condition: HasPublicProfileRoute
+    Properties:
+      ApiId: !Ref HttpApiId
+      RouteKey: GET /profile/{userId}
+      AuthorizationType: JWT
+      AuthorizerId: !Ref HttpJwtAuthorizerId
+      Target: !Sub integrations/${ProfileIntegrationId}
+
+  PublicProfileInvokePermission:
+    Type: AWS::Lambda::Permission
+    Condition: HasPublicProfileRoute
+    Properties:
+      FunctionName: profileHandler
+      Action: lambda:InvokeFunction
+      Principal: apigateway.amazonaws.com
+      SourceArn: !Sub arn:aws:execute-api:${AWS::Region}:${AWS::AccountId}:${HttpApiId}/*/GET/profile/*
 
   # ============================================================================
   # 3. CHAT DE IA: chat.<BaseDomain> -> WebSocket API + Cognito JWT Authorizer

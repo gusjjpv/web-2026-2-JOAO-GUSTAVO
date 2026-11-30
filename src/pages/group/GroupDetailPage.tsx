@@ -348,6 +348,24 @@ export function GroupDetailPage({ navigate, groupData }: GroupDetailPageProps) {
               loading={loading}
               canInvite={Boolean(inviteCode)}
               onInviteClick={() => setInviteModalOpen(true)}
+              onSelectMember={(member, avatarUrl) =>
+                navigate('perfil-jogador', {
+                  userId: member.userId,
+                  fallbackName: member.userName,
+                  fallbackPhoto: avatarUrl,
+                  returnGroup: {
+                    groupId: resolvedGroupId ?? undefined,
+                    nome: displayName,
+                    location: displayLocation,
+                    dayOfWeek: displayDay,
+                    description: rawDescription,
+                    inviteCode,
+                    role: isAdmin ? 'ADMIN' : 'MEMBER',
+                    modalidades,
+                    fotoCapa: coverImage,
+                  },
+                })
+              }
             />
           )}
           {activeTab === 'ranking' && <RankingTab />}
@@ -477,12 +495,14 @@ function MembrosTab({
   loading,
   canInvite,
   onInviteClick,
+  onSelectMember,
 }: {
   members: GroupMember[];
   currentUserId: string | null;
   loading: boolean;
   canInvite: boolean;
   onInviteClick: () => void;
+  onSelectMember: (member: GroupMember, avatarUrl: string | null) => void;
 }) {
   const myLocalPhoto = getCurrentProfile().fotoPerfil;
 
@@ -532,9 +552,11 @@ function MembrosTab({
               (currentUserId && member.userId === currentUserId ? myLocalPhoto : null);
 
             return (
-              <div
+              <button
                 key={member.userId}
-                className="flex items-center justify-between gap-3 px-3.5 py-3 rounded-[8px]"
+                type="button"
+                onClick={() => onSelectMember(member, avatarUrl)}
+                className="w-full flex items-center justify-between gap-3 px-3.5 py-3 rounded-[8px] text-left hover:opacity-90 transition-opacity"
                 style={{ backgroundColor: '#000F1E', border: '1px solid #40493D' }}
               >
                 <div className="flex items-center gap-3 min-w-0">
@@ -554,16 +576,21 @@ function MembrosTab({
                   </div>
                 </div>
 
-                <span
-                  className="px-2.5 py-0.5 rounded-full text-[11px] font-bold flex-shrink-0"
-                  style={{
-                    backgroundColor: isAdmin ? '#C6FF00' : '#1A3A5C',
-                    color: isAdmin ? '#102A43' : '#9FB7D6',
-                  }}
-                >
-                  {isAdmin ? 'Admin' : 'Membro'}
-                </span>
-              </div>
+                <div className="flex items-center gap-2 flex-shrink-0">
+                  <span
+                    className="px-2.5 py-0.5 rounded-full text-[11px] font-bold"
+                    style={{
+                      backgroundColor: isAdmin ? '#C6FF00' : '#1A3A5C',
+                      color: isAdmin ? '#102A43' : '#9FB7D6',
+                    }}
+                  >
+                    {isAdmin ? 'Admin' : 'Membro'}
+                  </span>
+                  <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="#6C7278" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+                    <polyline points="9 18 15 12 9 6" />
+                  </svg>
+                </div>
+              </button>
             );
           })}
         </div>
